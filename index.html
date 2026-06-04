@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>記憶體與儲存架構 - 自動播放展示版 (含說明)</title>
+    <style>
+        :root {
+            --gpu: #8e44ad;
+            --hbm: #2980b9;
+            --dram: #00cec9;
+            --ssd: #27ae60;
+            --bg: #1e272e;
+            --text: #d2dae2;
+        }
+
+        body {
+            font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            overflow: auto; /* 改為 auto 以容納下方說明面板 */
+            padding-bottom: 40px;
+            transition: background-color 0.2s;
+        }
+
+        /* 停電特效 */
+        body.blackout {
+            background-color: #000;
+            animation: shake 0.4s infinite;
+        }
+        body.blackout .box { filter: brightness(0.2); }
+        body.blackout .ssd { filter: brightness(1); /* 檔案櫃保持明亮，象徵資料還在 */ }
+        body.blackout .info-panel { filter: brightness(0.3); transition: 0.3s; }
+
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            25% { transform: translate(-2px, -1px) rotate(-1deg); }
+            50% { transform: translate(1px, 2px) rotate(1deg); }
+            75% { transform: translate(-1px, -2px) rotate(-1deg); }
+            100% { transform: translate(1px, 1px) rotate(0deg); }
+        }
+
+        .header { text-align: center; margin-top: 15px; }
+        .header h1 { margin: 0 0 10px 0; color: #fff; }
+        
+        /* 狀態解說面板 */
+        #status-text {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 12px 25px;
+            border-radius: 8px;
+            font-size: 18px;
+            min-width: 500px;
+            text-align: center;
+            margin-bottom: 20px;
+            color: #f1c40f;
+            font-weight: bold;
+            border: 1px solid #f1c40f;
+            box-shadow: 0 0 15px rgba(241, 196, 15, 0.2);
+        }
+
+        /* 控制面板 */
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            z-index: 10;
+        }
+        button {
+            padding: 10px 15px;
+            font-size: 15px;
+            font-weight: bold;
+            color: #fff;
+            background: #485460;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: 0.3s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        button:hover { background: #808e9b; }
+        button.active { transform: scale(1.05); box-shadow: 0 0 15px #fff; }
+        
+        #btn-load { border-bottom: 4px solid var(--dram); }
+        #btn-normal { border-bottom: 4px solid var(--gpu); }
+        #btn-ai { border-bottom: 4px solid var(--hbm); }
+        #btn-power { background: #c0392b; border-bottom: 4px solid #7f8c8d; }
+
+        /* 硬體架構圖區塊 */
+        .architecture {
+            position: relative;
+            width: 800px;
+            height: 520px;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 20px;
+        }
+
+        .box {
+            position: absolute;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            align-items: center;
+            padding-top: 15px;
+            font-weight: bold;
+            color: #fff;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+            transition: filter 0.3s;
+        }
+        .box span { font-size: 13px; font-weight: normal; margin-top: 8px; opacity: 0.9; }
+
+        /* 區域位置設定 */
+        .gpu { top: 30px; left: 100px; width: 250px; height: 120px; background: linear-gradient(135deg, #9b59b6, var(--gpu)); }
+        .hbm { top: 30px; left: 370px; width: 150px; height: 120px; background: linear-gradient(135deg, #3498db, var(--hbm)); border-left: 2px dashed rgba(255,255,255,0.5); }
+        .dram { top: 200px; left: 100px; width: 600px; height: 120px; background: linear-gradient(135deg, #00cec9, #01a3a4); }
+        .ssd { top: 380px; left: 100px; width: 600px; height: 110px; background: linear-gradient(135deg, #2ecc71, var(--ssd)); }
+
+        /* 檔案動畫樣式 (改用穩定的 CSS Transition) */
+        .doc {
+            position: absolute;
+            font-size: 24px;
+            line-height: 1;
+            user-select: none;
+            z-index: 5;
+            transition: all 0.6s ease-in-out;
+            transform: translate(-50%, -50%);
+        }
+
+        .static-docs {
+            position: absolute;
+            bottom: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+        }
+        .static-docs span { font-size: 24px; opacity: 0.8; }
+
+        /* 新增：名詞說明面板 */
+        .info-panel {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            width: 800px;
+        }
+        .info-card {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            padding: 15px;
+            font-size: 14px;
+            line-height: 1.5;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+        .info-card h3 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+            padding-bottom: 5px;
+        }
+        .info-card p { margin: 0; color: #b2bec3; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>記憶體與儲存架構 - 辦公室情境展示</h1>
+    </div>
+
+    <div id="status-text">▶ 系統初始化中，準備自動展示...</div>
+
+    <div class="controls">
+        <button id="btn-load">1. 早上開工</button>
+        <button id="btn-normal">2. 一般辦公</button>
+        <button id="btn-ai">3. AI 專案</button>
+        <button id="btn-power">4. ⚡ 突然大停電！</button>
+    </div>
+
+    <div class="architecture" id="arch-container">
+        <div class="box gpu" id="box-gpu">CPU / GPU (運算核心) <span>🧑‍💼 辦公室員工</span></div>
+        <div class="box hbm" id="box-hbm">HBM <span>🚀 特急件辦公桌</span></div>
+        <div class="box dram" id="box-dram">DRAM 主記憶體 <span>💼 一般辦公桌 (暫存區)</span></div>
+        <div class="box ssd" id="box-ssd">
+            SSD (內含 NAND Flash) <span>🗄️ 檔案櫃 (永久保存區)</span>
+            <div class="static-docs">
+                <span>📁</span><span>📁</span><span>📁</span><span>📁</span><span>📁</span>
+                <span>📁</span><span>📁</span><span>📁</span><span>📁</span><span>📁</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="info-panel">
+        <div class="info-card">
+            <h3 style="color: #00cec9;">DRAM</h3>
+            <p><b>主記憶體 (揮發性)</b><br>就像一般辦公桌。用來暫存處理器當下需要的資料，讀寫極快，但斷電後資料會立刻消失。</p>
+        </div>
+        <div class="info-card">
+            <h3 style="color: #3498db;">HBM</h3>
+            <p><b>高頻寬記憶體 (揮發性)</b><br>就像特急件桌。將 DRAM 立體堆疊，提供超大頻寬的資料高速公路，是 AI 晶片解決傳輸瓶頸的標配。</p>
+        </div>
+        <div class="info-card">
+            <h3 style="color: #f093fb;">NAND Flash</h3>
+            <p><b>快閃記憶體 (非揮發性)</b><br>就像檔案櫃裡的抽屜。負責永久保存資料，斷電不會遺失，是現代高階儲存設備的基礎材料。</p>
+        </div>
+        <div class="info-card">
+            <h3 style="color: #2ecc71;">SSD</h3>
+            <p><b>固態硬碟 (儲存產品)</b><br>就像完整的檔案櫃。由多顆 NAND 晶片與主控晶片組成，取代傳統硬碟用來安裝系統與存檔。</p>
+        </div>
+    </div>
+
+    <script>
+        const container = document.getElementById('arch-container');
+        const statusText = document.getElementById('status-text');
+        
+        let volatileDocs = []; 
+        let animationIntervals = [];
+
+        function getPos(id) {
+            const el = document.getElementById(id);
+            const rect = el.getBoundingClientRect();
+            const parentRect = container.getBoundingClientRect();
+            const padding = 20;
+            const x = (rect.left - parentRect.left) + padding + Math.random() * (rect.width - padding * 2);
+            const y = (rect.top - parentRect.top) + padding + Math.random() * (rect.height - padding * 2);
+            return { x, y };
+        }
+
+        function clearAll() {
+            animationIntervals.forEach(clearInterval);
+            animationIntervals = [];
+            document.querySelectorAll('.temp-doc').forEach(el => el.remove());
+            document.querySelectorAll('button').forEach(btn => btn.classList.remove('active'));
+        }
+
+        function startLoad() {
+            clearAll();
+            document.getElementById('btn-load').classList.add('active');
+            document.body.classList.remove('blackout');
+            volatileDocs.forEach(doc => doc.remove());
+            volatileDocs = [];
+            
+            statusText.innerHTML = "<b>[動作 1：早上開工]</b><br>開啟軟體，將資料從「檔案櫃 (SSD)」搬到「辦公桌 (DRAM)」";
+
+            for (let i = 0; i < 8; i++) {
+                setTimeout(() => {
+                    const doc = document.createElement('div');
+                    doc.className = 'doc';
+                    doc.innerText = '📄';
+                    const startPos = getPos('box-ssd');
+                    doc.style.left = startPos.x + 'px';
+                    doc.style.top = startPos.y + 'px';
+                    container.appendChild(doc);
+                    volatileDocs.push(doc);
+
+                    setTimeout(() => {
+                        const endPos = getPos('box-dram');
+                        doc.style.left = endPos.x + 'px';
+                        doc.style.top = endPos.y + 'px';
+                    }, 50);
+                }, i * 150);
+            }
+        }
+
+        function startNormal() {
+            if (volatileDocs.length === 0) return;
+            clearAll();
+            document.getElementById('btn-normal').classList.add('active');
+            statusText.innerHTML = "<b>[動作 2：一般辦公]</b><br>處理日常任務，資料在「辦公桌 (DRAM)」與「員工 (GPU)」間來回";
+
+            const interval = setInterval(() => {
+                const doc = document.createElement('div');
+                doc.className = 'doc temp-doc';
+                doc.innerText = '📝';
+                const startPos = getPos('box-dram');
+                doc.style.left = startPos.x + 'px';
+                doc.style.top = startPos.y + 'px';
+                container.appendChild(doc);
+
+                setTimeout(() => {
+                    const gpuPos = getPos('box-gpu');
+                    doc.style.left = gpuPos.x + 'px';
+                    doc.style.top = gpuPos.y + 'px';
+                }, 50);
+
+                setTimeout(() => doc.remove(), 600);
+            }, 300);
+            animationIntervals.push(interval);
+        }
+
+        function startAI() {
+            if (volatileDocs.length === 0) return;
+            clearAll();
+            document.getElementById('btn-ai').classList.add('active');
+            statusText.innerHTML = "<b>[動作 3：AI 專案]</b><br>運算量爆增！啟用「特急件桌 (HBM)」作為極速跳板餵給 GPU";
+
+            const interval = setInterval(() => {
+                const doc = document.createElement('div');
+                doc.className = 'doc temp-doc';
+                doc.innerText = '⚡'; 
+                doc.style.transition = "all 0.2s linear"; 
+                
+                const dramPos = getPos('box-dram');
+                doc.style.left = dramPos.x + 'px';
+                doc.style.top = dramPos.y + 'px';
+                container.appendChild(doc);
+
+                setTimeout(() => {
+                    const hbmPos = getPos('box-hbm');
+                    doc.style.left = hbmPos.x + 'px';
+                    doc.style.top = hbmPos.y + 'px';
+                }, 50);
+
+                setTimeout(() => {
+                    const gpuPos = getPos('box-gpu');
+                    doc.style.left = gpuPos.x + 'px';
+                    doc.style.top = gpuPos.y + 'px';
+                }, 250);
+
+                setTimeout(() => doc.remove(), 450);
+            }, 80);
+            animationIntervals.push(interval);
+        }
+
+        function startPowerOutage() {
+            clearAll();
+            document.getElementById('btn-power').classList.add('active');
+            document.body.classList.add('blackout');
+            
+            volatileDocs.forEach(doc => doc.remove());
+            volatileDocs = []; 
+            
+            statusText.innerHTML = "<b>[⚡ 突然大停電！]</b><br><span style='color:#e74c3c'>辦公桌 (DRAM/HBM) 是揮發性的，桌上資料瞬間消失！</span><br>但檔案櫃 (SSD) 是非揮發性的，資料夾依然安全。";
+        }
+
+        document.getElementById('btn-load').onclick = startLoad;
+        document.getElementById('btn-normal').onclick = startNormal;
+        document.getElementById('btn-ai').onclick = startAI;
+        document.getElementById('btn-power').onclick = startPowerOutage;
+
+        window.onload = () => {
+            setTimeout(() => { startLoad(); }, 1000);
+            setTimeout(() => { startNormal(); }, 4000);
+            setTimeout(() => { startAI(); }, 8000);
+            setTimeout(() => { startPowerOutage(); }, 13000);
+            setTimeout(() => { 
+                document.body.classList.remove('blackout');
+                statusText.innerHTML = "<b>展示完畢！</b><br>現在你可以自由點擊上方按鈕，親自切換不同的狀態。";
+                document.getElementById('btn-power').classList.remove('active');
+            }, 17000);
+        };
+    </script>
+</body>
+</html>
